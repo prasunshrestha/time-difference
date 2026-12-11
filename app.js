@@ -1,15 +1,6 @@
 'use strict';
 
-const DEFAULT_ZONES = [
-  'Asia/Kathmandu',
-  'Europe/Lisbon',
-  'Europe/Berlin',
-  'Europe/London',
-  'America/New_York',
-  'America/Chicago',
-  'America/Denver',
-  'America/Los_Angeles',
-];
+const DEFAULT_ZONES = ['Asia/Kathmandu', 'America/New_York', 'Europe/Lisbon'];
 
 const STORAGE_KEY = 'time-difference-zones';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

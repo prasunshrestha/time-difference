@@ -17,12 +17,12 @@
           <p class="utc" id="utc"></p>
           <button type="button" class="now" id="now">Now</button>
         </div>
+        <div class="addbar">
+          <input id="city-search" type="search" placeholder="Search cities" aria-label="Search cities" aria-autocomplete="list" aria-controls="city-results" aria-expanded="false" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox">
+          <ul id="city-results" class="results" role="listbox" hidden></ul>
+        </div>
       </header>
       <main id="dials" class="zones" aria-label="Time zones"></main>
-      <div class="addbar">
-        <input id="city-search" type="search" placeholder="Search cities" aria-label="Search cities" aria-autocomplete="list" aria-controls="city-results" aria-expanded="false" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox">
-        <ul id="city-results" class="results" role="listbox" hidden></ul>
-      </div>
     </div>
     <noscript>
       <p>This page needs JavaScript to convert time zones.</p>
