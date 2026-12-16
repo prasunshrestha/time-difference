@@ -32,6 +32,8 @@ let drag = null;
 let orderDrag = null;
 let motion = null;
 let searchPick = 0;
+let liveRaf = 0;
+let liveLast = 0;
 
 const CITY_BY_ID = new Map();
 CITIES.forEach(function (city) {
@@ -100,6 +102,7 @@ function prepareCities() {
 const state = {
   instant: Date.now(),
   zones: loadZones(),
+  skew: 0,
 };
 
 function zoneArticle(id) {
@@ -205,7 +208,6 @@ function render() {
         '<div class="scene">' +
         '<div class="wheel" data-field="wheel">' +
         WHEEL_MARKS +
-        '<div class="spoke now-pip" data-field="now" hidden></div>' +
         '</div>' +
         '</div>' +
         '<div class="lens" aria-hidden="true"></div>' +
@@ -328,9 +330,8 @@ function paint() {
     article.querySelector('[data-field="tz"]').textContent = zoneName(id);
 
     const input = article.querySelector('.time');
-    if (document.activeElement !== input) {
-      input.value = TimeDiff.format12(parts.hour, parts.minute);
-    }
+    const clockText = TimeDiff.format12(parts.hour, parts.minute);
+    if (document.activeElement !== input && input.value !== clockText) input.value = clockText;
     article.querySelector('[data-field="date"]').textContent = formatDate(
       parts,
       parts.year !== referenceParts.year
@@ -342,19 +343,16 @@ function paint() {
     deltaEl.textContent = delta === 0 ? '' : formatDayDelta(delta);
 
     const dial = article.querySelector('.dial');
-    const floatMinutes = parts.hour * 60 + parts.minute + parts.second / 60;
+    const floatMinutes =
+      parts.hour * 60 +
+      parts.minute +
+      (parts.second + (state.instant % 1000) / 1000) / 60;
     dial.setAttribute('aria-valuenow', String(minutes));
     dial.setAttribute(
       'aria-valuetext',
       TimeDiff.format12(parts.hour, parts.minute) + ', ' + formatDate(parts, true) + ', ' + zone.name
     );
-    const nowParts = TimeDiff.getParts(Date.now(), id);
-    const sameDay =
-      nowParts.year === parts.year &&
-      nowParts.month === parts.month &&
-      nowParts.day === parts.day;
-    const nowMinutes = nowParts.hour * 60 + nowParts.minute + nowParts.second / 60;
-    layoutWheel(article.querySelector('[data-field="wheel"]'), floatMinutes, nowMinutes, sameDay);
+    layoutWheel(article.querySelector('[data-field="wheel"]'), floatMinutes);
   });
 
   const utc = TimeDiff.getParts(state.instant, 'UTC');
@@ -378,28 +376,36 @@ function wrapDelta(slot, selected) {
   return delta;
 }
 
-function placeSpoke(el, slot, selected, radius) {
+function placeSpoke(el, slot, selected, radius, turn) {
   const delta = wrapDelta(slot, selected);
-  if (Math.abs(delta) > 78) {
+  if (Math.abs(delta) > 112) {
     el.style.visibility = 'hidden';
     return;
   }
-  const depth = Math.cos((delta * Math.PI) / 180);
+  const visual = delta * turn;
+  const rad = (visual * Math.PI) / 180;
+  const x = Math.sin(rad) * radius;
+  const fade = Math.cos((delta * Math.PI) / 180);
   el.style.visibility = 'visible';
-  el.style.opacity = String(Math.max(0.4, depth));
-  el.style.zIndex = String(100 + Math.round((depth + 1) * 40));
+  el.style.opacity = String(Math.max(0.14, Math.pow(Math.max(fade, 0), 1.55)));
+  el.style.zIndex = String(100 + Math.round((Math.cos(rad) + 1) * 40));
   el.style.transform =
-    'rotateY(' + delta.toFixed(2) + 'deg) translateZ(' + radius + 'px) translate(-50%, -50%)';
+    'translate3d(' +
+    x.toFixed(2) +
+    'px,0,0) translate(-50%,-50%) rotateY(' +
+    visual.toFixed(2) +
+    'deg)';
 }
 
-function layoutWheel(wheel, floatMinutes, nowMinutes, showNow) {
+function layoutWheel(wheel, floatMinutes) {
   const dial = wheel.closest('.dial');
   const style = getComputedStyle(dial);
   const radius = parseFloat(style.getPropertyValue('--radius'));
+  const turn = parseFloat(style.getPropertyValue('--turn')) || 0.34;
   const selected = (floatMinutes / 1440) * 360;
   const marks = wheel.querySelectorAll('.tick-mark');
   for (let i = 0; i < marks.length; i += 1) {
-    placeSpoke(marks[i], i * 3.75, selected, radius);
+    placeSpoke(marks[i], i * 3.75, selected, radius, turn);
   }
   let index = Math.round(floatMinutes / 15);
   index = ((index % marks.length) + marks.length) % marks.length;
@@ -410,9 +416,6 @@ function layoutWheel(wheel, floatMinutes, nowMinutes, showNow) {
     marks[index].classList.add('is-near');
     wheel.dataset.hi = String(index);
   }
-  const pip = wheel.querySelector('[data-field="now"]');
-  pip.hidden = !showNow;
-  if (showNow) placeSpoke(pip, (nowMinutes / 1440) * 360, selected, radius);
 }
 
 function reduceMotion() {
@@ -430,8 +433,41 @@ function stopMotion() {
 function pixelsPerMinute(dial) {
   const style = getComputedStyle(dial);
   const radius = parseFloat(style.getPropertyValue('--radius'));
-  const perspective = parseFloat(style.getPropertyValue('--perspective'));
-  return ((perspective * radius) / (perspective - radius)) * (Math.PI / 720);
+  const turn = parseFloat(style.getPropertyValue('--turn')) || 0.34;
+  return radius * turn * (Math.PI / 180) * 0.25;
+}
+
+function syncInstant() {
+  state.instant = Date.now() + state.skew;
+}
+
+function noteSkew() {
+  state.skew = state.instant - Date.now();
+}
+
+function startLive() {
+  if (document.hidden || liveRaf) return;
+  liveLast = 0;
+  liveRaf = requestAnimationFrame(liveTick);
+}
+
+function liveTick(now) {
+  liveRaf = 0;
+  if (document.hidden) return;
+  const gap = reduceMotion() ? 1000 : 100;
+  if (!drag && !motion && now - liveLast >= gap) {
+    liveLast = now;
+    syncInstant();
+    paint();
+  }
+  if (!document.hidden) liveRaf = requestAnimationFrame(liveTick);
+}
+
+function catchUp() {
+  if (document.hidden) return;
+  syncInstant();
+  paint();
+  startLive();
 }
 
 function setZoneDateMinutes(id, year, month, day, floatMinutes) {
@@ -458,6 +494,7 @@ function setZoneDateMinutes(id, year, month, day, floatMinutes) {
   const minute = Math.floor((totalMs % 3600000) / 60000);
   const rest = totalMs % 60000;
   state.instant = TimeDiff.zonedToUtc(y, m, d, hour, minute, id) + rest;
+  noteSkew();
   paint();
 }
 
@@ -537,6 +574,7 @@ function shiftZoneDay(id, delta) {
   const parts = TimeDiff.getParts(state.instant, id);
   const next = TimeDiff.addCalendarDays(parts.year, parts.month, parts.day, delta);
   state.instant = TimeDiff.zonedToUtc(next.year, next.month, next.day, parts.hour, parts.minute, id);
+  noteSkew();
   paint();
   announce();
 }
@@ -751,7 +789,8 @@ function onPointerDown(event) {
     year: parts.year,
     month: parts.month,
     day: parts.day,
-    minutes: parts.hour * 60 + parts.minute + parts.second / 60,
+    minutes:
+      parts.hour * 60 + parts.minute + (parts.second + (state.instant % 1000) / 1000) / 60,
     samples: [{ x: event.clientX, t: event.timeStamp }],
   };
   dial.focus();
@@ -913,8 +952,8 @@ function init() {
   });
   document.getElementById('now').addEventListener('click', function () {
     stopMotion();
-    state.instant = Date.now();
-    paint();
+    state.skew = 0;
+    catchUp();
     announce();
   });
   const search = document.getElementById('city-search');
@@ -948,9 +987,15 @@ function init() {
     if (event.target.classList.contains('time')) commitTime(event.target);
   });
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) paint();
+    if (document.hidden) {
+      if (liveRaf) cancelAnimationFrame(liveRaf);
+      liveRaf = 0;
+      return;
+    }
+    catchUp();
   });
-  setInterval(paint, 30000);
+  window.addEventListener('focus', catchUp);
+  startLive();
 }
 
 init();
